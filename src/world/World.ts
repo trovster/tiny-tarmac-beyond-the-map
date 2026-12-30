@@ -5,7 +5,7 @@ import { redTruck } from '../models'
 import { CELL, EDGE, facing, N, REACH, SIZE, STAND, TARMAC } from '../game/Stage'
 import type { Spot, Stage } from '../game/Stage'
 import type { Liquid } from '../game/Stages'
-import { crag, gate, LAND, LANDMARKS, pump, ramp, rock, service, tuft, wood } from './Props'
+import { bridge, crag, gate, LAND, LANDMARKS, pump, ramp, rock, service, tuft, wood } from './Props'
 import type { Kit } from './Props'
 
 const M = SIZE / 2 + 1, RANGE = 12 // points across Stage.made, and how many metres either side of an edge fit into a byte
@@ -23,12 +23,12 @@ function paint<T extends MeshLambertMaterial | MeshBasicMaterial>(m: T, uniforms
   return m
 }
 
-/** Everything that stands on the ground lets the car be seen through it: a hole in the pattern between it and the camera. */
+/** Everything that stands higher than the car lets it be seen through: a hole in the pattern between it and the camera. */
 const car = { value: new Vector3() }
 const seeThrough = <T extends MeshLambertMaterial>(m: T) => paint(m, { uCar: car }, 'uniform vec3 uCar;', `
   vec3 way = uCar - cameraPosition; float far = length(way); way /= far;
   float along = dot(vWhere - cameraPosition, way);
-  if (along < far - 2.5) { float off = length(vWhere - cameraPosition - way * along); if (off < 4.4 && (off < 2.6 || mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.) > .5)) discard; }`)
+  if (along < far - 2.5 && vWhere.y > uCar.y + .5) { float off = length(vWhere - cameraPosition - way * along); if (off < 4.4 && (off < 2.6 || mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.) > .5)) discard; }`)
 
 /** The surface of whatever fills the hollows. */
 function liquid(kind: Liquid, made: DataTexture, time: { value: number }) {
@@ -65,7 +65,7 @@ function words(text: string, w: number, h: number, back: string, ink: string) {
   canvas.width = Math.round(160 * w / h); canvas.height = 160; map.colorSpace = SRGBColorSpace; map.anisotropy = 4
   const draw = () => { ctx.fillStyle = back; ctx.fillRect(0, 0, canvas.width, 160); ctx.fillStyle = ink; ctx.font = 'italic 900 128px Barlow, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(text, canvas.width / 2 - 4, 126, canvas.width - 40); map.needsUpdate = true }
   draw(); void document.fonts.load('italic 900 128px Barlow').then(draw)
-  return new Mesh(new PlaneGeometry(w, h), new MeshLambertMaterial({ map }))
+  return new Mesh(new PlaneGeometry(w, h), seeThrough(new MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.4 })))
 }
 
 /** A ring on the ground with a little light round it, and a beam from the middle to be seen from a long way off. */
@@ -119,6 +119,10 @@ export class World {
     for (const p of stage.pumps) { const at = { x: p.x + STAND.pump.x, z: p.z + STAND.pump.z }, y = stage.land(at.x, at.z); pump(solid.put(at, -Math.PI / 4, y), lit.put(at, -Math.PI / 4, y), kit) }
     for (const p of stage.garages) { const at = { x: p.x + STAND.tent.x, z: p.z + STAND.tent.z }, y = stage.land(at.x, at.z); service(0x4b6fa5)(solid.put(at, -Math.PI / 4, y), lit.put(at, -Math.PI / 4, y), kit) }
     for (const r of stage.ramps) ramp(solid.put(r, r.yaw, r.y), 9, 4, r.high, def.look)
+    for (const o of stage.bridges) {
+      bridge(solid.put(o, o.yaw, o.y), o, def.look)
+      if (o.kind === 'covered') for (const e of [-1, 1]) { const sign = words('WALK YOUR HORSES', 4.6, 0.72, '#f3ead6', '#5b2a22'), d = e * (o.long + 0.24); sign.position.set(o.x + Math.sin(o.yaw) * d, o.y + 4.72, o.z + Math.cos(o.yaw) * d); sign.rotation.y = o.yaw + (e < 0 ? Math.PI : 0); root.add(sign) }
+    }
     const [tx, tz, turn] = def.truck; redTruck(solid.put({ x: tx, z: tz }, facing(turn), stage.land(tx, tz)))
     w.road(solid)
     const { finish, start } = stage, home = Math.atan2(start.x - finish.x, start.z - finish.z)
@@ -191,7 +195,7 @@ export class World {
     const m = b.mesh(flat(), false), sin = Math.sin(start.yaw), cos = Math.cos(start.yaw)
     m.position.set(start.x, start.y + 0.05, start.z); m.rotation.y = start.yaw; this.root.add(m)
     const at = (u: number, v: number) => ({ x: start.x + u * cos + v * sin, z: start.z - u * sin + v * cos }), sign = at(-half - 2.4, long - 7), y = this.stage.land(sign.x, sign.z), post = solid.put(sign, start.yaw, y)
-    post.box(0x8f949c, 0.2, 3.6, 0.2, { x: -1.7 }).box(0x8f949c, 0.2, 3.6, 0.2, { x: 1.7 }).box(0x26272d, 5.4, 1.9, 0.16, { y: 2.6, z: 0.02 })
+    post.box(0x8f949c, 0.2, 3.6, 0.2, { x: -1.7, z: 0.2 }).box(0x8f949c, 0.2, 3.6, 0.2, { x: 1.7, z: 0.2 }).box(0x26272d, 5.4, 1.9, 0.16, { y: 2.6, z: 0.02 })
     const board = words('ROAD ENDS', 5.1, 1.6, '#ffbe3d', '#26272d'); board.position.set(sign.x - sin * 0.09, y + 3.55, sign.z - cos * 0.09); board.rotation.y = start.yaw + Math.PI; this.root.add(board)
     for (const u of [-half - 1.4, half + 1.4]) for (const v of [-8, 0, 8]) { const p = at(u, v); for (let i = 0; i < 3; i++) solid.put(p, 0, this.stage.land(p.x, p.z)).cylinder(i % 2 ? 0xf3ead6 : 0x2b2c33, 0.62, 0.44, { y: i * 0.45 }, 12) }
   }

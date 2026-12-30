@@ -1,5 +1,5 @@
 import { seeded } from '../Shapes.ts'
-import type { Landmark, StageDef, Surface, XZ } from './Stages.ts'
+import type { BridgeKind, Landmark, StageDef, Surface, XZ } from './Stages.ts'
 
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -17,10 +17,14 @@ export const REACH = 9
 /** From the middle of a dirt track to its edge, and how far the ground slopes down to the water (m). */
 const TRACK = 4.6, BANK = 13
 const RAMP = { long: 9, half: 4 }
+/** From the middle of a bridge to its rails, how near to them the middle of a car can get, and how far the middle of each kind is above its ends (m). */
+export const SPAN = { half: 3.9, room: 0.95, rise: { timber: 0, covered: 0, arch: 1, rope: -1.5 } satisfies Record<BridgeKind, number> }
 
 export interface Spot { x: number; y: number; z: number }
 export interface Flag extends Spot { name: string; landmark: Landmark; /** Where the landmark itself is, and the way it faces. */ at: Spot; yaw: number }
 export interface Ramp extends Spot { yaw: number; high: number }
+/** `y` is the height of its ends, and `long` is from the middle to either of them. */
+export interface Bridge extends Spot { yaw: number; long: number; kind: BridgeKind }
 export type Kind = 'tree' | 'rock' | 'crag' | 'mark' | 'truck' | 'post'
 /** Something to drive into: a circle, as high as `high`. */
 export interface Solid extends Spot { r: number; high: number; kind: Kind; size: number }
@@ -53,10 +57,28 @@ function distances(lines: XZ[][], reach: number) {
   return out
 }
 
+/** Walks along a line: where it is after so many metres, and how long it is altogether. */
+function measure(line: XZ[]) {
+  const sums = [0]; for (let i = 1; i < line.length; i++) sums.push(sums[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]))
+  return { sums, long: sums[sums.length - 1], at(d: number): XZ { let i = 1; while (i < line.length - 1 && sums[i] < d) i++; const t = clamp((d - sums[i - 1]) / (sums[i] - sums[i - 1] || 1), 0, 1); return [mix(line[i - 1][0], line[i][0], t), mix(line[i - 1][1], line[i][1], t)] } }
+}
+/** How far a deck is above its ends (m), `t` of the way from its middle to one of them: a bow, or a sag that comes in level. */
+export const bow = (rise: number, t: number) => rise * (1 - Math.min(1, t * t)) ** (rise < 0 ? 2 : 1)
+/** How far along the first line it meets the second (m), each time it does. */
+function meetings(a: XZ[], sums: number[], b: XZ[]) {
+  const out: number[] = []
+  for (let i = 1; i < a.length; i++) for (let j = 1; j < b.length; j++) {
+    const [px, pz] = a[i - 1], rx = a[i][0] - px, rz = a[i][1] - pz, [qx, qz] = b[j - 1], sx = b[j][0] - qx, sz = b[j][1] - qz, k = rx * sz - rz * sx
+    if (!k) continue
+    const t = ((qx - px) * sz - (qz - pz) * sx) / k, u = ((qx - px) * rz - (qz - pz) * rx) / k
+    if (t >= 0 && t < 1 && u >= 0 && u < 1) out.push(mix(sums[i - 1], sums[i], t))
+  }
+  return out
+}
+
 /** One stage: the shape of the land, what it is made of, what is in the way, and the quickest way round all of that. Draws nothing. */
 export class Stage {
   readonly def: StageDef
-  readonly tracks: XZ[][]; readonly rivers: XZ[][]
   /** Heights (m), row by row from the north-west. */
   readonly high = new Float32Array(N * N)
   /** Metres inside the edge of a track, some mud and some water (or lava, or ice), at each point of the fine square. Negative is outside. */
@@ -66,26 +88,43 @@ export class Stage {
   readonly flags: Flag[]
   readonly pumps: Spot[]; readonly garages: Spot[]
   readonly ramps: Ramp[]
+  readonly bridges: Bridge[] = []
   readonly solids: Solid[] = []
   private near = new Map<number, Solid[]>()
   private ways = new Map<unknown, Float32Array>()
   private cost?: Float32Array
+  /** Which bridge each square is on, counting from 1, or 0. */
+  private decks = new Uint8Array(W * W)
 
   constructor(def: StageDef) {
     this.def = def
     const { seed, liquid } = def, wobble = (x: number, z: number) => (noise(x / 11, z / 11, seed + 7) - 0.5) * 9
-    this.tracks = def.tracks.map(curve); this.rivers = (def.rivers ?? []).map(r => curve(r.line))
-    const road = distances(this.tracks, 26), flow = (def.rivers ?? []).map((r, i) => { const d = distances([this.rivers[i]], 34); return d.map(v => v - r.wide / 2) })
+    const rivers = (def.rivers ?? []).map(r => curve(r.line)), flow = rivers.map((line, i) => distances([line], 34).map(v => v - def.rivers![i].wide / 2))
     const track = new Float32Array(M * M), mud = new Float32Array(M * M).fill(-9), wet = new Float32Array(M * M)
     for (let j = 0, n = 0; j < M; j++) for (let i = 0; i < M; i++, n++) {
       const x = i * FINE - SIZE / 2, z = j * FINE - SIZE / 2, w = wobble(x, z)
-      track[n] = TRACK - road[n]
       let water = Math.min(...flow.map(f => f[n]), 30) + w * 0.35
       for (const [px, pz, r] of def.pools ?? []) water = Math.min(water, Math.hypot(x - px, z - pz) - r + w)
-      if (liquid === 'lava') water = Math.max(water, 8 - road[n]) // a track is always a way across
       wet[n] = -water
       for (const [px, pz, r] of def.mud ?? []) mud[n] = Math.max(mud[n], r - Math.hypot(x - px, z - pz) + w * 1.3)
     }
+    // A bridge wherever a track meets a river, from one dry bank to the other. The track stops at each end of it.
+    const roads: XZ[][] = []
+    for (const line of def.tracks.map(curve)) {
+      const { sums, long, at } = measure(line)
+      let from = 0
+      const stretch = (to: number) => { if (to > from) roads.push([at(from), ...line.filter((_, i) => sums[i] > from && sums[i] < to), at(to)]) }
+      for (const d of rivers.flatMap(r => meetings(line, sums, r)).sort((a, b) => a - b)) {
+        if (d < from) continue // the same river again, already under the last bridge
+        const bank = (way: number) => { let e = d + way * 7; while (e > 1 && e < long - 1 && this.fine(wet, ...at(e)) > -6.5) e += way; return e }
+        const [a, b] = [bank(-1), bank(1)], [ax, az] = at(a), [bx, bz] = at(b)
+        this.bridges.push({ x: (ax + bx) / 2, y: 0, z: (az + bz) / 2, yaw: Math.atan2(bx - ax, bz - az), long: Math.hypot(bx - ax, bz - az) / 2, kind: def.bridges?.[this.bridges.length] ?? 'timber' })
+        stretch(a + 1.5); from = b - 1.5
+      }
+      stretch(long)
+    }
+    const road = distances(roads, 26)
+    for (let n = 0; n < M * M; n++) { track[n] = TRACK - road[n]; if (liquid === 'lava') wet[n] = Math.min(wet[n], road[n] - 8) } // nothing hot runs over a track
     this.made = { track, mud, wet }
 
     // The lie of the land, before anybody put anything on it.
@@ -115,6 +154,13 @@ export class Stage {
       const m = j * 2 * M + i * 2, w = wet[m], ford = smooth(-3, 2, track[m]), d = Math.hypot(i * CELL - SIZE / 2, j * CELL - SIZE / 2)
       high[n] = w < 0 ? high[n] * smooth(0, BANK, -w) ** 0.75 : -(0.1 + mix(0.95, 0.4, ford) * clamp(w / 4, 0, 1))
       if (d > EDGE) high[n] += 3.6 * ((d - EDGE) / 8) ** 1.5 * (0.7 + 0.6 * noise(i / 3, j / 3, seed + 3))
+    }
+
+    // Both banks come up, or down, to meet each bridge.
+    for (const b of this.bridges) {
+      const ends = [-b.long, b.long].map(u => ({ x: b.x + Math.sin(b.yaw) * u, z: b.z + Math.cos(b.yaw) * u })), h = b.y = Math.max((this.land(ends[0].x, ends[0].z) + this.land(ends[1].x, ends[1].z)) / 2, 3.2 - SPAN.rise[b.kind] * 0.5)
+      for (const e of ends) for (let j = 0, n = 0; j < N; j++) for (let i = 0; i < N; i++, n++) { const d = Math.hypot(i * CELL - SIZE / 2 - e.x, j * CELL - SIZE / 2 - e.z); if (d < 20 && wet[j * 2 * M + i * 2] < -1.5) high[n] = mix(h, high[n], smooth(8, 20, d)) }
+      for (let j = 0, n = 0; j < N; j++) for (let i = 0; i < N; i++, n++) { const on = this.over(i * CELL - SIZE / 2, j * CELL - SIZE / 2, 4); if (on?.b === b) high[n] = Math.min(high[n], on.y - 0.35 * smooth(0, 4, b.long - Math.abs(on.u))) } // and keep out of the deck
     }
 
     const on = (x: number, z: number): Spot => ({ x, y: this.land(x, z), z })
@@ -151,7 +197,7 @@ export class Stage {
     const GAP = 8.5
     for (let x = -EDGE; x < EDGE; x += GAP) for (let z = -EDGE; z < EDGE; z += GAP) {
       const px = x + rand() * GAP * 0.9, pz = z + rand() * GAP * 0.9, what = rand(), size = 0.8 + rand() * 0.6, wood = noise(px / 52, pz / 52, def.seed + 21), stone = noise(px / 40, pz / 40, def.seed + 31)
-      if (Math.hypot(px, pz) > EDGE + 4 || this.fine(this.made.track, px, pz) > -3.4 || this.fine(this.made.wet, px, pz) > -4 || clear.some(([u, v, r]) => Math.hypot(px - u, pz - v) < r) || runway(px, pz)) continue
+      if (Math.hypot(px, pz) > EDGE + 4 || this.fine(this.made.track, px, pz) > -3.4 || this.fine(this.made.wet, px, pz) > -4 || clear.some(([u, v, r]) => Math.hypot(px - u, pz - v) < r) || runway(px, pz) || this.over(px, pz, 5)) continue
       if (what < def.trees * smooth(0.44 - def.trees * 0.18, 0.62, wood) * 0.8) add(px, pz, 0.55 * size, 5, 'tree', size)
       else if (what > 1 - def.rocks * smooth(0.4, 0.7, stone) * 0.6) { const big = 0.7 + rand() ** 3 * 2.4; add(px, pz, big, big * 1.1, 'rock', big) }
     }
@@ -171,13 +217,29 @@ export class Stage {
     }
     return -Infinity
   }
-  /** Where wheels go: the ground, a ramp, or the top of the ice. */
-  ground(x: number, z: number) { const h = Math.max(this.land(x, z), this.ramp(x, z)); return this.def.liquid === 'ice' && h < 0 ? 0 : h }
+  /** The bridge at this place, and how far along and across it that is from its middle. `room` is as for ramp(). */
+  over(x: number, z: number, room = 0) {
+    for (const b of this.bridges) {
+      const dx = x - b.x, dz = z - b.z, u = dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw), v = dx * Math.cos(b.yaw) - dz * Math.sin(b.yaw)
+      if (Math.abs(u) <= b.long + room && Math.abs(v) <= SPAN.half + room) return { b, u, v, y: b.y + bow(SPAN.rise[b.kind], u / b.long) }
+    }
+  }
+  /** The deck of a bridge, for something at height `y`, or -Infinity if there isn't one or that is underneath it. */
+  private deck(x: number, z: number, y: number) { const on = this.over(x, z); return on && y > on.y - 1.4 ? on.y : -Infinity }
+  /** Which way a bridge's rails push something at height `y`, and how far, if it's touching one from either side. */
+  rail(x: number, z: number, y: number) {
+    const on = this.over(x, z, SPAN.room)
+    if (!on || Math.abs(y - on.y) > 1.5) return
+    const { b, u, v } = on, room = SPAN.room * clamp((b.long - Math.abs(u)) / 3, 0, 1), side = Math.sign(v) || 1, off = Math.abs(v) - SPAN.half, deep = room - Math.abs(off), way = off < 0 ? -side : side
+    return deep > 0 ? { x: Math.cos(b.yaw) * way, z: -Math.sin(b.yaw) * way, deep } : undefined
+  }
+  /** Where wheels go: the ground, a ramp, a bridge, or the top of the ice. `y` is how high they are now, for driving under things. */
+  ground(x: number, z: number, y = Infinity) { const h = Math.max(this.land(x, z), this.ramp(x, z), this.deck(x, z, y)); return this.def.liquid === 'ice' && h < 0 ? 0 : h }
   /** How deep it is (m), or 0 on dry land. */
   depth(x: number, z: number) { return Math.max(0, -this.land(x, z)) }
-  surface(x: number, z: number): Surface {
+  surface(x: number, z: number, y = Infinity): Surface {
     const { def, made } = this
-    if (this.ramp(x, z) > this.land(x, z)) return 'wood'
+    if (Math.max(this.ramp(x, z), this.deck(x, z, y)) > this.land(x, z)) return 'wood'
     if (this.land(x, z) < -0.04) return def.liquid
     const { start } = this, u = (x - start.x) * Math.sin(start.yaw) + (z - start.z) * Math.cos(start.yaw), v = (x - start.x) * Math.cos(start.yaw) - (z - start.z) * Math.sin(start.yaw)
     if (u > -12 && u < TARMAC.long && Math.abs(v) < TARMAC.half) return 'tarmac'
@@ -190,7 +252,9 @@ export class Stage {
     if (this.cost) return this.cost
     const cost = this.cost = new Float32Array(W * W), { def } = this
     for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
-      const x = (i + 0.5) * WAY - SIZE / 2, z = (j + 0.5) * WAY - SIZE / 2, on = this.surface(x, z), slope = Math.hypot(this.land(x + 2, z) - this.land(x - 2, z), this.land(x, z + 2) - this.land(x, z - 2)) / 4
+      const x = (i + 0.5) * WAY - SIZE / 2, z = (j + 0.5) * WAY - SIZE / 2, bridge = this.over(x, z)?.b
+      if (bridge) { cost[j * W + i] = 1; this.decks[j * W + i] = this.bridges.indexOf(bridge) + 1; continue }
+      const on = this.surface(x, z), slope = Math.hypot(this.land(x + 2, z) - this.land(x - 2, z), this.land(x, z + 2) - this.land(x, z - 2)) / 4
       let c = { mud: 2.1, water: 2.1, ice: 1.35, track: 1, tarmac: 1 }[on as string] ?? 1.2
       c += slope * 1.2 + smooth(-7, 0, this.fine(this.made.wet, x, z)) * (def.liquid === 'lava' ? 4 : 0)
       for (const s of this.around(x, z)) { const d = Math.hypot(x - s.x, z - s.z) - s.r; if (d < 1.4 && s.r > 1.6) c = Infinity; else if (d < 3.4) c += 1.4 }
@@ -198,6 +262,14 @@ export class Stage {
       cost[j * W + i] = c
     }
     return cost
+  }
+  private centre(n: number): XZ { return [(n % W + 0.5) * WAY - SIZE / 2, (Math.floor(n / W) + 0.5) * WAY - SIZE / 2] }
+  /** Whether there's no rail between two squares: a bridge is only joined to the land at its ends. */
+  private joined(n: number, m: number) {
+    const a = this.decks[n], b = this.decks[m]
+    if (a === b) return true
+    const { x, z, yaw, long } = this.bridges[(a || b) - 1], [u, v] = this.centre(a ? m : n)
+    return Math.abs((u - x) * Math.sin(yaw) + (v - z) * Math.cos(yaw)) > long - 0.5
   }
   private index(x: number, z: number) { return clamp(Math.floor((z + SIZE / 2) / WAY), 0, W - 1) * W + clamp(Math.floor((x + SIZE / 2) / WAY), 0, W - 1) }
   /** How far every square is from the nearest of some places, by the quickest way (Dijkstra's). Worked out the first time it's asked for. */
@@ -215,7 +287,7 @@ export class Stage {
       done[n] = 1
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         const p = i + di, q = j + dj, m = q * W + p
-        if (!di && !dj || p < 0 || q < 0 || p >= W || q >= W || done[m] || cost[m] === Infinity || di && dj && (cost[j * W + p] === Infinity || cost[q * W + i] === Infinity)) continue
+        if (!di && !dj || p < 0 || q < 0 || p >= W || q >= W || done[m] || cost[m] === Infinity || di && dj && (cost[j * W + p] === Infinity || cost[q * W + i] === Infinity) || !this.joined(n, m)) continue
         const d = far[n] + WAY * (di && dj ? 1.414 : 1) * (cost[m] + (cost[n] === Infinity ? 1 : cost[n])) / 2
         if (d < far[m]) { far[m] = d; push(m) }
       }
@@ -227,8 +299,8 @@ export class Stage {
   far(from: Spot, to: Spot | Spot[]) { return this.way(to)[this.index(from.x, from.z)] }
   private open(ax: number, az: number, bx: number, bz: number) {
     const cost = this.squares(), n = Math.ceil(Math.hypot(bx - ax, bz - az) / 2.5)
-    let worst = 0
-    for (let k = 1; k <= n; k++) worst = Math.max(worst, cost[this.index(ax + (bx - ax) * k / n, az + (bz - az) * k / n)])
+    let worst = 0, last = this.index(ax, az)
+    for (let k = 1; k <= n; k++) { const m = this.index(ax + (bx - ax) * k / n, az + (bz - az) * k / n); worst = Math.max(worst, this.joined(last, m) ? cost[m] : Infinity); last = m }
     return worst
   }
   /** Somewhere to steer for on the way: as far along it as can be reached in a straight line. */
@@ -238,16 +310,22 @@ export class Stage {
     if (far[n] === Infinity) { // off the beaten squares: back to the nearest good one
       let d = Infinity
       for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const m = this.index(x + i * WAY, z + j * WAY), e = Math.hypot(i, j); if (far[m] < Infinity && e < d) { d = e; n = m } }
-      return { x: (n % W + 0.5) * WAY - SIZE / 2, z: (Math.floor(n / W) + 0.5) * WAY - SIZE / 2 }
+      const [px, pz] = this.centre(n); return { x: px, z: pz }
     }
     const steps = Math.ceil(look / WAY)
     let worst = cost[n]
     for (let k = 0; k < steps; k++) {
       let next = n
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const m = n + dj * W + di; if (far[m] < far[next] && !(di && dj && (cost[n + di] === Infinity || cost[n + dj * W] === Infinity))) next = m }
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const m = n + dj * W + di; if (far[m] < far[next] && !(di && dj && (cost[n + di] === Infinity || cost[n + dj * W] === Infinity)) && this.joined(n, m)) next = m }
       if (next === n) break
+      const id = this.decks[n] || this.decks[next]
+      if (id && this.decks[n] !== this.decks[next]) { // on and off a bridge by the middle of its end, not over the rails
+        const { x: bx, z: bz, yaw, long } = this.bridges[id - 1], sin = Math.sin(yaw), cos = Math.cos(yaw), off = !!this.decks[n], [px, pz] = this.centre(off ? next : n)
+        const side = Math.sign((px - bx) * sin + (pz - bz) * cos), u = (x - bx) * sin + (z - bz) * cos, v = (x - bx) * cos - (z - bz) * sin, end = side * (long + (off ? 4 : clamp((side * u - long) / 2, 1, 7)))
+        if (off || Math.abs(v) > 2.2 || side * u < long - 6) return { x: bx + sin * end, z: bz + cos * end }
+      }
       n = next; worst = Math.max(worst, cost[n] === Infinity ? worst : cost[n])
-      const p = { x: (n % W + 0.5) * WAY - SIZE / 2, z: (Math.floor(n / W) + 0.5) * WAY - SIZE / 2 }
+      const [px, pz] = this.centre(n), on = this.decks[n] ? this.over(px, pz) : undefined, p = { x: px - (on ? Math.cos(on.b.yaw) * on.v : 0), z: pz + (on ? Math.sin(on.b.yaw) * on.v : 0) } // down the middle of a bridge
       if (k > 0 && this.open(x, z, p.x, p.z) > worst + 0.6) break // no cutting corners through the trees
       best = p
     }

@@ -63,6 +63,27 @@ test('ramps throw a car into the air', () => {
     assert.ok(air > 0.35, `${s.def.name}: ${air.toFixed(2)} s`)
   }
 })
+test('every river has a bridge wherever a track meets it, clear of everything else, with rails', () => {
+  for (const s of stages) {
+    assert.equal(s.bridges.length, s.def.bridges?.length ?? 0, s.def.name)
+    for (const b of s.bridges) {
+      const sin = Math.sin(b.yaw), cos = Math.cos(b.yaw), name = `${s.def.name}, ${b.kind}`
+      assert.ok(b.long > 8 && b.long < 34, `${name}: ${b.long.toFixed(0)} m`); assert.ok(s.land(b.x, b.z) < 0, `${name}: nothing under it`)
+      for (const end of [-1, 1]) assert.ok(Math.abs(s.land(b.x + sin * b.long * end, b.z + cos * b.long * end) - b.y) < 0.3, `${name}: a step at the end`)
+      for (const r of s.ramps) assert.ok(!s.over(r.x + Math.sin(r.yaw) * 5, r.z + Math.cos(r.yaw) * 5, 8), `${name}: a ramp in the way`)
+      for (const o of s.solids) assert.ok(!s.over(o.x, o.z, o.r), `${name}: a ${o.kind} on it`)
+      // Straight across, then across badly.
+      for (const wild of [0, 0.5]) {
+        const c = new Car(s, CARS[0]); let least = Infinity
+        c.reset(b.x - sin * b.long * (wild ? 0.6 : 1.3), b.z - cos * b.long * (wild ? 0.6 : 1.3), b.yaw + wild); c.v = 18
+        for (let i = 0; i < 200; i++) { c.step(1 / 120, IDLE); if (s.over(c.x, c.z)) least = Math.min(least, c.y - b.y) }
+        assert.ok(least > -1.7, `${name}: fell through, ${least.toFixed(1)}`)
+      }
+      const under = new Car(s, CARS[0]); under.reset(b.x, b.z, b.yaw + Math.PI / 2); under.y = s.land(b.x, b.z); under.step(1 / 120, IDLE); assert.ok(under.y < b.y - 1.4, `${name}: no way under`)
+    }
+  }
+  assert.equal(new Set(stages.flatMap(s => s.bridges.map(b => b.kind))).size, 4)
+})
 test('mud and water slow a car down, and ice lets it slide', () => {
   for (const bad of ['mud', 'water']) assert.ok(SURFACES[bad].top < SURFACES.track.top && SURFACES[bad].drag > SURFACES.track.drag)
   assert.ok(SURFACES.ice.grip < SURFACES.snow.grip && SURFACES.snow.grip < SURFACES.track.grip)

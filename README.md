@@ -20,6 +20,7 @@ Drive into the ring round each flag to collect it. When you have them all, the f
 - **Fuel:** the left side of the compass. Boost is quick, and drinks more than three times as much. Stop in a yellow ring to fill up. Run dry and you can only limp.
 - **Damage:** the right side. Hard knocks, heavy landings and lava all count, and a battered car is slower. Stop in a blue ring for repairs. A wreck is patched up where it stands, which takes four seconds.
 - **Ground:** ramps to jump, and mud, water, ice and lava to avoid, or not.
+- **Bridges:** timber, covered, iron and rope, wherever a track meets a river. The rope ones are probably fine.
 
 | Stage | | Flags |
 | --- | --- | --- |

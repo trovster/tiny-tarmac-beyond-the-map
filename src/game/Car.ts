@@ -135,14 +135,14 @@ export class Car {
     this.feel(1 - Math.exp(-22 * dt))
 
     const before = this.surface
-    this.surface = this.stage.surface(this.x, this.z)
+    this.surface = this.stage.surface(this.x, this.z, this.y)
     if (this.surface !== before && (this.surface === 'water' || this.surface === 'mud' || this.surface === 'lava') && !flying) this.splash = Math.max(this.splash, speed)
     if (this.surface === 'lava' && !flying) this.hurt(CAR.hurt.lava * dt)
   }
 
   /** Follows the ground up and down, and leaves it where it drops away faster than the car can fall. `x` and `z` are where it was. */
   private fly(dt: number, x: number, z: number) {
-    const ground = this.stage.ground(this.x, this.z)
+    const ground = this.stage.ground(this.x, this.z, this.y)
     if (ground - this.y > 0.7) { // the side of a ramp
       this.x = x; this.z = z; this.knocked(Math.abs(this.v)); this.v *= -0.25
       return
@@ -154,20 +154,22 @@ export class Car {
       this.air = this.height > CAR.hang ? this.air + dt : 0
       return
     }
-    const was = this.stage.ground(x, z), climb = Math.min(12, (ground - was) / dt)
+    const was = this.stage.ground(x, z, this.y), climb = Math.min(12, (ground - was) / dt)
     if (this.air > 0.12) { const hard = climb - this.vy; this.landed = Math.max(this.landed, hard); this.hurt((hard - CAR.hurt.land.from) * CAR.hurt.land.each) }
     this.y = ground; this.vy = climb; this.height = 0; this.air = 0
   }
   /** The ground under each end and each side. */
   private feel(ease: number) {
     const { stage, x, z } = this, sin = Math.sin(this.yaw), cos = Math.cos(this.yaw), y = this.y - this.height
-    const at = (u: number, v: number) => clamp(stage.ground(x + sin * u - cos * v, z + cos * u + sin * v) - y, -0.9, 0.9)
+    const at = (u: number, v: number) => clamp(stage.ground(x + sin * u - cos * v, z + cos * u + sin * v, this.y) - y, -0.9, 0.9)
     this.slope += ((at(1.4, 0) - at(-1.4, 0)) / 2.8 - this.slope) * ease; this.lean += ((at(0, 0.9) - at(0, -0.9)) / 1.8 - this.lean) * ease
   }
-  /** Trees, rocks, the things people have come to see, and the edge of the map. The car is two circles, nose and tail. */
+  /** Trees, rocks, the things people have come to see, the rails of bridges, and the edge of the map. The car is two circles, nose and tail. */
   private solids() {
     const { stage } = this, d = Math.hypot(this.x, this.z), over = d - (EDGE + 4)
     if (over > 0) this.push(-this.x / d, -this.z / d, over, 0)
+    const rail = stage.rail(this.x, this.z, this.y)
+    if (rail) this.push(rail.x, rail.z, rail.deep, 0)
     for (const s of stage.around(this.x, this.z)) {
       if (this.y > s.y + s.high) continue
       for (const end of [1.15, -1.15]) {
@@ -205,6 +207,6 @@ export class Car {
     this.x += px; this.z += pz
     this.knocked(Math.hypot(dx, dz) * 0.8)
     this.head(vx + dx, vz + dz)
-    if (this.air < 0.05) this.y = this.stage.ground(this.x, this.z)
+    if (this.air < 0.05) this.y = this.stage.ground(this.x, this.z, this.y)
   }
 }

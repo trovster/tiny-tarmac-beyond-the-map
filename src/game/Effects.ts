@@ -42,7 +42,7 @@ export class SkidMarks {
     for (const [k, side] of [[0, -0.95], [1, 0.95]]) {
       const key = n * 2 + k
       if (!strength || c.air > 0.05 || mark === undefined) { this.trails.delete(key); continue }
-      const x = c.x - Math.sin(c.yaw) * 1.4 - Math.cos(c.yaw) * side, z = c.z - Math.cos(c.yaw) * 1.4 + Math.sin(c.yaw) * side, y = c.stage.ground(x, z) + 0.05, last = this.trails.get(key)
+      const x = c.x - Math.sin(c.yaw) * 1.4 - Math.cos(c.yaw) * side, z = c.z - Math.cos(c.yaw) * 1.4 + Math.sin(c.yaw) * side, y = c.stage.ground(x, z, c.y) + 0.05, last = this.trails.get(key)
       if (!last) { this.trails.set(key, { x, y, z, sx: 0, sz: 0 }); continue }
       const dx = x - last.x, dz = z - last.z, d = Math.hypot(dx, dz)
       if (d < 0.9) continue

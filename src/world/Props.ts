@@ -1,5 +1,8 @@
-import { Batch, shade } from '../Shapes'
+import { ExtrudeGeometry, Shape } from 'three'
+import { Batch, seeded, shade } from '../Shapes'
 import type { Colour, Place } from '../Shapes'
+import { bow, SPAN } from '../game/Stage'
+import type { Bridge } from '../game/Stage'
 import type { Landmark, Look } from '../game/Stages'
 import { TRAFFIC } from '../models'
 
@@ -300,6 +303,78 @@ export function ramp(b: Batch, long: number, half: number, high: number, look: L
   pair(s => { b.box(DARKWOOD, 0.2, 0.34, l, { x: s * (half - 0.1), y: high / 2 - 0.36, z: long / 2, rx: -a }); for (const t of [0.4, 0.7, 0.985]) b.box(DARKWOOD, 0.26, high * t + 0.6, 0.26, { x: s * (half - 0.3), y: -0.7, z: long * t }) })
   for (const t of [0.7, 0.985]) b.box(DARKWOOD, half * 2, 0.2, 0.2, { y: high * t * 0.45, z: long * t }); b.box(shade(DARKWOOD, 0.7), half * 2 - 0.4, high - 0.3, 0.12, { y: -0.1, z: long - 0.2 })
   for (const x of [-2, 0, 2]) pair(s => b.box(YELLOW, 0.24, 0.03, 1.3, { x: x + s * 0.4, y: high * 0.55 + 0.05, z: long * 0.55, ry: -s * 0.75, rx: -a })) // arrows, in case it wasn't obvious
+}
+type Corner = [x: number, y: number, z: number]
+/** A straight piece of anything, from one place to another. */
+const beam = (b: Batch, colour: Colour, w: number, [x, y, z]: Corner, [p, q, r]: Corner) => { const l = Math.hypot(p - x, q - y, r - z); b.box(colour, w, l, w, { x, y, z, ry: Math.atan2(p - x, r - z), rx: Math.acos((q - y) / l) }) }
+/** An outline standing up and facing along z, with some thickness. */
+const slab = (b: Batch, colour: Colour, outline: [number, number][], hole: [number, number][], thick: number, place: Place) => { const s = new Shape(), trace = (p: Shape, c: [number, number][]) => { c.forEach(([x, y], i) => i ? p.lineTo(x, y) : p.moveTo(x, y)); return p }; trace(s, outline); s.holes.push(trace(new Shape(), hole)); b.add(new ExtrudeGeometry(s, { depth: thick, bevelEnabled: false }).translate(0, 0, -thick / 2), colour, place) }
+
+/** One way over a river, drawn round its middle and running along z, with 0 the height of its ends. */
+export function bridge(b: Batch, { kind, long, y }: Bridge, look: Look) {
+  const rise = SPAN.rise[kind], half = SPAN.half, rand = seeded(Math.round(long * 977 + y * 131)), bed = -y - 1.4
+  const deck = (z: number) => bow(rise, z / long), tilt = (z: number) => Math.atan(deck(z - 0.5) - deck(z + 0.5))
+  /** Boards laid across, as wide as `wide`, some of them missing. */
+  const boards = (colour: Colour, wide: number, gap: number, lost = 0) => { const n = Math.round(long * 2 / (wide + gap)); for (let i = 0; i <= n; i++) { const z = (i / n * 2 - 1) * long, loose = lost ? 1 : 0; if (rand() < lost && Math.abs(z) < long - 1) continue; b.box(shade(colour, 0.84 + rand() * 0.26), half * 2 - loose * rand() * 0.5, 0.16, wide, { x: loose * (rand() - 0.5) * 0.4, y: deck(z) - 0.12, z, rx: tilt(z), ry: loose * (rand() - 0.5) * 0.09 }) } }
+  if (kind === 'timber') {
+    const POLE = 0x7a5638
+    boards(0xb98d5c, 0.72, 0.06); pair(s => { b.box(DARKWOOD, 0.4, 0.5, long * 2, { x: s * (half - 0.5), y: -0.64 }).box(POLE, 0.34, 0.34, long * 2, { x: s * (half + 0.05), y: 0.02 }).box(POLE, 0.2, 0.26, long * 2, { x: s * (half + 0.05), y: 0.98 }) })
+    for (let k = -2; k <= 2; k++) { // big legs, in frames
+      const z = k * long * 0.42
+      pair(s => { b.cylinder(shade(POLE, 0.9 + rand() * 0.2), 0.42, 1.5 - bed, { x: s * (half + 0.42), y: bed, z }, 9).cylinder(CUT, 0.36, 0.06, { x: s * (half + 0.42), y: 1.5, z }, 9); if (Math.abs(k) < 2) { b.cylinder(DARKWOOD, 0.3, -bed - 0.6, { x: s * 1.5, y: bed, z }, 8); beam(b, DARKWOOD, 0.26, [s * (half + 0.4), bed + 0.9, z + 0.3], [-s * (half + 0.4), -0.7, z + 0.3]); beam(b, POLE, 0.4, [s * (half + 2.9), bed, z], [s * (half + 0.5), -0.6, z]) } })
+      b.box(DARKWOOD, half * 2 + 1.6, 0.5, 0.5, { y: -1.05, z })
+      if (k < 2) pair(s => { beam(b, DARKWOOD, 0.24, [s * (half + 0.5), Math.max(bed + 0.6, -3.4), z], [s * (half + 0.5), -0.8, z + long * 0.42]) })
+    }
+  } else if (kind === 'covered') {
+    const BARN = 0xb0362b, ROOF = look === 'winter' ? SNOW : 0x584a44, tall = 4.5, wall = 3.1, out = half + 0.35, n = Math.round(long * 2 / 0.62)
+    boards(0xa98a6a, 0.8, 0.05)
+    pair(s => {
+      for (let i = 0; i < n; i++) b.box(shade(BARN, 0.86 + rand() * 0.22), 0.16, wall + 0.55, long * 2 / n - 0.05, { x: s * out, y: -0.6, z: (i + 0.5) / n * long * 2 - long })
+      b.box(CREAM, 0.26, 0.16, long * 2, { x: s * out, y: wall - 0.08 }).box(DARKWOOD, 0.26, 0.3, long * 2, { x: s * out, y: tall - 0.3 }).box(DARKWOOD, 0.4, 0.5, long * 2, { x: s * (half - 0.3), y: -0.64 })
+      for (let k = -4; k <= 4; k++) { const z = k * (long - 0.3) / 4; b.box(DARKWOOD, 0.24, tall, 0.24, { x: s * (out - 0.12), z }); if (k < 4) beam(b, WOOD, 0.18, k % 2 ? [s * out, wall, z] : [s * out, tall - 0.2, z], k % 2 ? [s * out, tall - 0.2, z + long / 4] : [s * out, wall, z + long / 4]) }
+    })
+    // The roof is two leaning sheets, with shingles.
+    const eave = out + 0.8, up = 2.3, lean = Math.atan2(up, eave), run = Math.hypot(up, eave), rows = 5
+    pair(s => { for (let i = 0; i < rows; i++) { const t = (i + 0.5) / rows; b.box(shade(ROOF, 0.9 + (i % 2) * 0.12), run / rows + 0.12, 0.14, long * 2 + 1.6, { x: s * eave * (1 - t), y: tall - 0.35 + up * t, rz: -s * lean }) } }); b.box(shade(ROOF, 0.8), 0.5, 0.16, long * 2 + 1.7, { y: tall - 0.35 + up })
+    const w = half - 0.25, arch: [number, number][] = [[-w, -0.7], [w, -0.7], [w, 3]]; for (let i = 1; i <= 8; i++) arch.push([Math.cos(i / 8 * Math.PI) * w, 3 + Math.sin(i / 8 * Math.PI) * 1.15])
+    pair(s => {
+      slab(b, BARN, [[-out, -0.7], [out, -0.7], [out, tall - 0.2], [0, tall + up - 0.5], [-out, tall - 0.2]], arch, 0.24, { z: s * (long + 0.05) })
+      pair(t => { b.box(CREAM, 0.24, 3.7, 0.12, { x: t * (w + 0.12), y: -0.6, z: s * (long + 0.2) }); beam(b, CREAM, 0.22, [t * (out + 0.7), tall - 0.55, s * (long + 0.72)], [0, tall + up - 0.4, s * (long + 0.72)]) })
+      b.box(STONE, out * 2 + 0.6, 1.5 - bed * 0.35, 1.8, { y: bed * 0.35 - 2.1, z: s * (long - 0.9) }).box(0x97948a, 2, -bed - 0.6, 1.8, { x: 0, y: bed, z: s * long * 0.34 }).box(STONE, out * 2, 0.5, 2, { y: -1.15, z: s * long * 0.34 })
+    })
+  } else if (kind === 'arch') {
+    const IRON = 0xa4452f, DEEP = shade(IRON, 0.76), end = long * 0.74, side = half + 0.4, top = 6.2, n = 12, at = (i: number) => (i / n * 2 - 1) * end, high = (z: number) => deck(z) + top * (1 - (z / end) ** 2) + 0.2
+    boards(0x8d8378, 1.1, 0.04)
+    pair(s => {
+      const x = s * side
+      for (let i = 0; i < n; i++) { // the bow, the string and what's in between
+        const [u, v] = [at(i), at(i + 1)]
+        beam(b, IRON, 0.5, [x, high(u), u], [x, high(v), v]); beam(b, DEEP, 0.44, [x, deck(u) - 0.3, u], [x, deck(v) - 0.3, v]); beam(b, IRON, 0.14, [x, deck(u) + 1, u], [x, deck(v) + 1, v])
+        if (i) { b.box(IRON, 0.2, high(u) - deck(u), 0.2, { x, y: deck(u), z: u }); if (i < n - 1) beam(b, DEEP, 0.12, [x, i < n / 2 ? deck(u) : high(u), u], [x, i < n / 2 ? high(v) : deck(v), v]) }
+      }
+      for (const e of [-1, 1]) { // plates with a curved top at each end, and stone in the river with caps on
+        const m = (long + end) / 2 * e, l = long - end
+        b.box(IRON, 0.22, 1.1, l, { x, y: deck(m) - 0.45, z: m }).box(DEEP, 0.4, 0.16, l, { x, y: deck(m) + 0.62, z: m }); for (let k = 0; k < 4; k++) b.box(DEEP, 0.34, 1, 0.1, { x, y: deck(m) - 0.4, z: m + (k / 3 - 0.5) * (l - 0.3) })
+        b.box(STONE, 1.5, 1.9 - bed, 1.5, { x: s * (side + 0.7), y: bed, z: e * end }).box(0xc4c1b4, 1.9, 0.3, 1.9, { x: s * (side + 0.7), y: 1.9, z: e * end }).taper(0xc4c1b4, 1.6, 0.6, 1.6, 0.3, 0.3, { x: s * (side + 0.7), y: 2.2, z: e * end })
+      }
+    })
+    for (const e of [-1, 1]) b.box(0x97948a, side * 2 + 1.4, -bed - 0.7, 1.7, { y: bed, z: e * end })
+    for (let i = 3; i <= n - 3; i++) { const u = at(i), v = at(i + 1); b.box(IRON, side * 2, 0.26, 0.26, { y: high(u) - 0.1, z: u }); if (i < n - 3) pair(s => beam(b, DEEP, 0.14, [s * side, high(u), u], [-s * side, high(v), v])) }
+  } else {
+    const ROPE = 0xcdb68a, LOG = 0x7d6044, top = 5.4, n = 14, side = half + 0.12, cable = (z: number) => deck(z) + 1 + (top - 1) * (z / long) ** 2, at = (i: number) => (i / n * 2 - 1) * long
+    boards(0xa08560, 0.5, 0.16, 0.13)
+    pair(s => {
+      const x = s * side
+      for (let i = 0; i < n; i++) { const u = at(i), v = at(i + 1); beam(b, ROPE, 0.17, [x, cable(u), u], [x, cable(v), v]); beam(b, DARKWOOD, 0.16, [s * (half - 0.7), deck(u) - 0.26, u], [s * (half - 0.7), deck(v) - 0.26, v]); if (i) { beam(b, ROPE, 0.08, [x, deck(u), u], [x, cable(u), u]); if (i % 3 !== 1) beam(b, ROPE, 0.07, [x, deck(u) + 0.55, u], [x, deck(v) + 0.5, v]) } }
+      pair(e => { // towers of logs that nobody checked with a level
+        const z = e * long, off = (rand() - 0.3) * 0.7
+        beam(b, LOG, 0.44, [s * (side + 1.3), -1.6, z - 0.9 * e], [s * (side - 0.1) + off * 0.4, top + 0.7, z + 0.1 + off * 0.5]); beam(b, LOG, 0.44, [s * (side + 1.1), -1.6, z + 1.7 * e], [s * (side - 0.1), top + 0.6 + off * 0.4, z + 0.1]); beam(b, DARKWOOD, 0.24, [s * (side + 0.75), 1.6, z - 0.6 * e], [s * (side + 0.6), 1.9, z + 1.2 * e])
+        beam(b, ROPE, 0.17, [x, top + 0.1, z], [s * (side + 1.6), -0.6, z + e * 6.5]); b.cylinder(DARKWOOD, 0.22, 1.1, { x: s * (side + 1.6), y: -0.7, z: z + e * 6.5, rx: e * 0.4 }, 7)
+      })
+    })
+    pair(e => { const z = e * long, off = (rand() - 0.5) * 0.9; beam(b, LOG, 0.38, [-side - 0.9, top + 0.1 + off, z], [side + 0.9, top + 0.1 - off, z]) })
+    beam(b, 0xa08560, 0.3, [1.2, deck(0) - 0.2, 1.6], [1.5, deck(0) - 1.9, 1.9]) // hanging on
+  }
 }
 /** A gate to drive under: two towers of tyres and a banner, chequered for the finish. */
 export function gate(b: Batch, half: number, colour: Colour, chequered: boolean) {
