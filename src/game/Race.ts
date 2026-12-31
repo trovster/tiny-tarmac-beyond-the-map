@@ -18,7 +18,7 @@ export const RIVALS = [
 ]
 /** What a rival has instead when the player has picked the same. */
 const SPARE = { colour: 0x5d6b7d, number: 1 }
-const COUNTDOWN = 3.6
+const COUNTDOWN = 3.1
 /** How much of a tank or a repair comes in a second beside a pump or a tent. */
 export const PUMP = 0.42, SPANNER = 0.3
 
