@@ -7,6 +7,7 @@ import type { Spot, Stage } from '../game/Stage'
 import type { Liquid } from '../game/Stages'
 import { bridge, crag, gate, LAND, LANDMARKS, pump, ramp, rock, service, tuft, wood } from './Props'
 import type { Kit } from './Props'
+import { DEEP, edging, Glints, MIDDLE, SHALLOW } from './Water'
 
 const M = SIZE / 2 + 1, RANGE = 12 // points across Stage.made, and how many metres either side of an edge fit into a byte
 const NOISE = `float speck(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -43,11 +44,10 @@ function liquid(kind: Liquid, made: DataTexture, time: { value: number }) {
     diffuseColor.rgb = mix(${glsl(0xa9d3e8)}, ${glsl(0xc6e4f1)}, smoothstep(.4, .6, a));
     diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0xf4fbff)}, max(smoothstep(.012, .006, b), smoothstep(.01, .005, c)) * .85);
     diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0xf0f5fd)}, smoothstep(2.6, 1.6, wet + a * 3.));`)
-  return paint(new MeshLambertMaterial({ transparent: true, opacity: 0.88 }), uniforms, head, `${wet}
-    float t = uTime * .5, a = lump(where * .3 + vec2(t, t * .4)), b = lump(where * .42 - vec2(t * .5, t));
-    diffuseColor.rgb = mix(${glsl(0x4f9fae)}, ${glsl(0x2f7488)}, smoothstep(.5, 6., wet));
-    diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0xbfe6ea)}, smoothstep(.09, .06, abs(a - b)) * smoothstep(.5, .75, lump(where * .13)) * .8);
-    diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0xf4fbf8)}, smoothstep(.25, .1, abs(wet - .7 - sin(uTime * 1.3 + a * 6.) * .3)));`)
+  // Three flat colours by depth, as in Tiny Tarmac 2 and 3, and the edges between them wander.
+  return paint(new MeshLambertMaterial(), uniforms, `${head} float past(float d) { return clamp(d / fwidth(d) + .5, 0., 1.); }`, `${wet}
+    diffuseColor.rgb = mix(${glsl(SHALLOW)}, ${glsl(MIDDLE)}, past(wet - 1.75 + (lump(where * .4) - .5) * 1.8));
+    diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(DEEP)}, past(wet - 3.75 + (lump(where * .3 + 9.) - .5) * 2.6));`)
 }
 
 /** A letter on a disc, for flags and for the compass to agree with. */
@@ -90,6 +90,7 @@ export class World {
   private glow = new MeshLambertMaterial({ vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0 })
   private flags: { letter: Sprite; light: Group; cloth: Mesh; done: boolean }[] = []
   private home!: Group
+  private glints?: Glints
   private constructor(stage: Stage) { this.stage = stage }
 
   /** Makes one in little steps, so that nothing stutters while it does. */
@@ -106,6 +107,20 @@ export class World {
     }
     const small = new Grid(48)
     for (let x = -EDGE; x < EDGE; x += 9.5) { yield; for (let z = -EDGE; z < EDGE; z += 9.5) { const u = x + rand() * 9, v = z + rand() * 9; if (Math.hypot(u, v) < EDGE + 6 && stage.surface(u, v) === def.base && stage.land(u, v) > 0.5 && stage.ramp(u, v, 1) < -99) tuft(small.put({ x: u, z: v }, 0, stage.land(u, v) - 0.05), def.look, kit) } }
+    if (def.liquid === 'water') { // what grows and lies along the edges, and what drifts on top
+      const wet = seeded(def.seed * 53 + 5), glints: { x: number; z: number; yaw: number }[] = [], edge = (x: number, z: number) => { const y = stage.land(x, z); if (y > -0.25 && y < 1 && stage.surface(x, z) !== 'track' && !stage.over(x, z, 1.5)) edging(small.put({ x, z }, 0, y - 0.05), land.rock, wet) }
+      const glint = (x: number, z: number, yaw: number) => { if (stage.land(x, z) < -0.2) glints.push({ x, z, yaw }) }
+      for (const [i, line] of stage.rivers.entries()) for (let k = 1; k < line.length; k++) {
+        const [ax, az] = line[k - 1], [bx, bz] = line[k], long = Math.hypot(bx - ax, bz - az), yaw = Math.atan2(bx - ax, bz - az), half = def.rivers![i].wide / 2, at = (d: number, left: number) => [ax + Math.sin(yaw) * d + Math.cos(yaw) * left, az + Math.cos(yaw) * d - Math.sin(yaw) * left] as const
+        for (let d = 0; d < long; d += 0.8) glint(...at(d, (wet() - 0.5) * half * 1.7), yaw)
+        for (let d = 0; d < long; d += 1.3) edge(...at(d, (wet() < 0.5 ? -1 : 1) * (half - 0.8 + wet() * 3.4)))
+      }
+      for (const [x, z, r] of def.pools ?? []) {
+        for (let n = r * r * 0.12; n > 0; n--) { const a = wet() * 6.28, d = Math.sqrt(wet()) * r; glint(x + Math.cos(a) * d, z + Math.sin(a) * d, 1.1 + wet() * 0.4) }
+        for (let n = r * 6; n > 0; n--) { const a = wet() * 6.28, d = r - 3 + wet() * 7; edge(x + Math.cos(a) * d, z + Math.sin(a) * d) }
+      }
+      root.add((w.glints = new Glints(glints, 0.02, wet)).mesh)
+    }
     // Things to see.
     const shapes = flat()
     for (const f of stage.flags) {
@@ -203,7 +218,7 @@ export class World {
   mood(glow: number) { this.glow.emissiveIntensity = glow * 0.9; this.glow.emissive.set(0xffffff); this.glow.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;') } }
   /** `got` is which flags the player has, `focus` is where their car is, and `home` is whether to show the way to the finish. */
   update(time: number, got: readonly boolean[], focus: Vector3, home: boolean) {
-    this.time.value = time; car.value.copy(focus)
+    this.time.value = time; car.value.copy(focus); this.glints?.update(time)
     for (const { mesh, turn, y } of this.moving) { const p = turn(time); mesh.rotation.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0); mesh.position.y = p.y ?? y }
     this.flags.forEach((f, i) => {
       if (f.done !== got[i]) { f.done = got[i]; f.light.visible = f.letter.visible = !f.done; (f.cloth.material as MeshLambertMaterial).color.set(f.done ? 0x37b78c : 0xff9447) }

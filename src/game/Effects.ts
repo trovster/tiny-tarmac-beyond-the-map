@@ -16,7 +16,7 @@ export const DIRT: Record<Surface, { cloud: number; bits: number[]; mark?: numbe
   ash: { cloud: 0x8a828c, bits: [0x4a434e, 0x6a626e], mark: 0x221c26, soft: true },
   mud: { cloud: 0x6e4f36, bits: [0x4b3423, 0x35241a, 0x67482f], mark: 0x1c110a, soft: true },
   ice: { cloud: 0xf2faff, bits: [0xffffff, 0xc4e6f2], mark: 0xffffff },
-  water: { cloud: 0xe8f7f8, bits: [0xffffff, 0xbfe6ea, 0x8fd0d8] },
+  water: { cloud: 0xcfeef0, bits: [0xffffff, 0xbfe6ea, 0x8fd0d8] },
   lava: { cloud: 0x3a2a30, bits: [0xff7a2e, 0xffc23d, 0xff4a1e] },
 }
 

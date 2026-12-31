@@ -93,13 +93,15 @@ export class Stage {
   private near = new Map<number, Solid[]>()
   private ways = new Map<unknown, Float32Array>()
   private cost?: Float32Array
+  /** The middle of each river, the way it flows. */
+  readonly rivers: XZ[][]
   /** Which bridge each square is on, counting from 1, or 0. */
   private decks = new Uint8Array(W * W)
 
   constructor(def: StageDef) {
     this.def = def
     const { seed, liquid } = def, wobble = (x: number, z: number) => (noise(x / 11, z / 11, seed + 7) - 0.5) * 9
-    const rivers = (def.rivers ?? []).map(r => curve(r.line)), flow = rivers.map((line, i) => distances([line], 34).map(v => v - def.rivers![i].wide / 2))
+    const rivers = this.rivers = (def.rivers ?? []).map(r => curve(r.line)), flow = rivers.map((line, i) => distances([line], 34).map(v => v - def.rivers![i].wide / 2))
     const track = new Float32Array(M * M), mud = new Float32Array(M * M).fill(-9), wet = new Float32Array(M * M)
     for (let j = 0, n = 0; j < M; j++) for (let i = 0; i < M; i++, n++) {
       const x = i * FINE - SIZE / 2, z = j * FINE - SIZE / 2, w = wobble(x, z)
